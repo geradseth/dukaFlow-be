@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -15,7 +16,7 @@ import (
 )
 
 const (
-	AccessTokenTTL  = 15 * time.Minute
+	AccessTokenTTL  = 25 * time.Minute
 	RefreshTokenTTL = 7 * 24 * time.Hour
 )
 
@@ -122,6 +123,35 @@ func (s *AuthService) Logout(ctx context.Context, rawRefreshOrSessionToken strin
 	return s.sessions.RevokeByTokenHash(ctx, hashToken(rawRefreshOrSessionToken))
 }
 
+func (s *AuthService) Refresh(ctx context.Context, rawRefreshToken string) (*user.User, *user.TokenPair, error) {
+	if strings.TrimSpace(rawRefreshToken) == "" {
+		return nil, nil, user.ErrSessionNotFound
+	}
+	now := time.Now().UTC()
+	current, err := s.sessions.GetActiveSession(ctx, hashToken(rawRefreshToken), now)
+	if err != nil {
+		return nil, nil, err
+	}
+	account, err := s.users.GetByID(ctx, current.UserID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if account == nil || !account.Active {
+		if err := s.sessions.RevokeByTokenHash(ctx, current.TokenHash); err != nil && !errors.Is(err, user.ErrSessionNotFound) {
+			return nil, nil, err
+		}
+		return nil, nil, user.ErrInvalidCredentials
+	}
+	tokens, replacement, err := s.newSessionTokens(account.ID.String(), account.MustChangePassword)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := s.sessions.RotateSession(ctx, current.TokenHash, now, replacement); err != nil {
+		return nil, nil, err
+	}
+	return account, tokens, nil
+}
+
 func (s *AuthService) ChangePassword(ctx context.Context, userID, currentPassword, newPassword string) (*user.TokenPair, error) {
 	if len(newPassword) < 8 || len(newPassword) > 72 {
 		return nil, ErrPasswordPolicy
@@ -144,14 +174,25 @@ func (s *AuthService) ChangePassword(ctx context.Context, userID, currentPasswor
 }
 
 func (s *AuthService) issueSession(ctx context.Context, userID string, mustChangePassword bool) (*user.TokenPair, error) {
-	accessToken, err := s.signJWT(userID, mustChangePassword, AccessTokenTTL)
+	tokens, session, err := s.newSessionTokens(userID, mustChangePassword)
 	if err != nil {
 		return nil, err
+	}
+	if err := s.sessions.CreateSession(ctx, session); err != nil {
+		return nil, err
+	}
+	return tokens, nil
+}
+
+func (s *AuthService) newSessionTokens(userID string, mustChangePassword bool) (*user.TokenPair, *user.AuthSession, error) {
+	accessToken, err := s.signJWT(userID, mustChangePassword, AccessTokenTTL)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	rawSessionToken, err := randomToken(32)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	now := time.Now().UTC()
@@ -163,13 +204,13 @@ func (s *AuthService) issueSession(ctx context.Context, userID string, mustChang
 		ExpiresAt: now.Add(RefreshTokenTTL),
 		CreatedAt: now,
 	}
+	expiry := AccessTokenTTL.Milliseconds()
 
-	if err := s.sessions.CreateSession(ctx, session); err != nil {
-		return nil, err
-	}
-
-	return &user.TokenPair{
+	tokens := &user.TokenPair{
 		AccessToken:  accessToken,
 		RefreshToken: rawSessionToken,
-	}, nil
+		Expiry: expiry,
+	}
+	fmt.Printf("Tokens Pair: %v", tokens)
+	return tokens, session, nil
 }

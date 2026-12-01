@@ -34,6 +34,7 @@ func SetupRouter(db *gorm.DB) (*mux.Router, error) {
 	// Global Middlewares
 	router.Use(middleware.CORS(cfg.CORSAllowedOrigins...))
 	router.Use(middleware.LoggingMiddleware)
+	registerCORSPreflightRoute(router)
 
 	// --- DEPENDENCY INJECTION WIRING (Done ONCE here) ---
 	userRepo := repository.NewGormUserRepository(db)

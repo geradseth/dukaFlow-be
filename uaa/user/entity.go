@@ -21,8 +21,8 @@ const (
 const (
 	AdminUserRole       UserRole = "ADMIN"
 	OwnerUserRole       UserRole = "OWNER"
-	StoreKeeperUserRole UserRole = "STORE_KEEPER"
-	ShopKeeperUserRole  UserRole = "SHOP_KEEPER"
+	StoreKeeperUserRole UserRole = "STOREKEEPER"
+	ShopKeeperUserRole  UserRole = "SHOPKEEPER"
 	ManagerUserRole     UserRole = "MANAGER"
 )
 
@@ -67,6 +67,7 @@ type AuthSession struct {
 type TokenPair struct {
 	AccessToken  string `json:"accessToken"`
 	RefreshToken string `json:"refreshToken"`
+	Expiry int64 `json:"expiry"`
 }
 
 type UserRepository interface {
@@ -78,5 +79,7 @@ type UserRepository interface {
 
 type AuthSessionRepository interface {
 	CreateSession(ctx context.Context, s *AuthSession) error
+	GetActiveSession(ctx context.Context, tokenHash string, now time.Time) (*AuthSession, error)
+	RotateSession(ctx context.Context, oldTokenHash string, now time.Time, replacement *AuthSession) error
 	RevokeByTokenHash(ctx context.Context, tokenHash string) error
 }

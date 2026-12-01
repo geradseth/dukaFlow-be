@@ -49,6 +49,7 @@ func (h *ManagementHandler) RegisterRoutes(router *mux.Router) {
 	router.Handle("/stores/{storeId}/users/{userId}/role", h.requirePermission("stores.assign_role", h.removeStoreRole)).Methods(http.MethodDelete)
 	router.Handle("/stores/{storeId}/roles/{role}/permissions", h.requirePermission("stores.manage_permissions", h.getStorePermissions)).Methods(http.MethodGet)
 	router.Handle("/stores/{storeId}/roles/{role}/permissions", h.requirePermission("stores.manage_permissions", h.setStorePermissions)).Methods(http.MethodPut)
+	h.registerCommerceRoutes(router)
 }
 
 func (h *ManagementHandler) requirePermission(permission string, next http.HandlerFunc) http.Handler {

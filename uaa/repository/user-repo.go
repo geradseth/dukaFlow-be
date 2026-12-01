@@ -3,9 +3,11 @@ package repository
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/geradseth/dukaFlow/uaa/user"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type GormUserRepository struct {
@@ -68,6 +70,58 @@ func NewGormAuthSessionRepository(db *gorm.DB) *GormAuthSessionRepository {
 
 func (r *GormAuthSessionRepository) CreateSession(ctx context.Context, s *user.AuthSession) error {
 	return r.db.WithContext(ctx).Create(s).Error
+}
+
+func (r *GormAuthSessionRepository) GetActiveSession(ctx context.Context, tokenHash string, now time.Time) (*user.AuthSession, error) {
+	var session user.AuthSession
+	err := r.db.WithContext(ctx).
+		Where("token_hash = ? AND revoked = ? AND expires_at > ?", tokenHash, false, now).
+		First(&session).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, user.ErrSessionNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &session, nil
+}
+
+func (r *GormAuthSessionRepository) RotateSession(ctx context.Context, oldTokenHash string, now time.Time, replacement *user.AuthSession) error {
+	if replacement == nil {
+		return errors.New("replacement auth session is required")
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var current user.AuthSession
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("token_hash = ? AND revoked = ? AND expires_at > ?", oldTokenHash, false, now).
+			First(&current).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return user.ErrSessionNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if replacement.UserID != current.UserID || replacement.ID == "" ||
+			replacement.TokenHash == "" || !replacement.ExpiresAt.After(now) {
+			return errors.New("replacement auth session is invalid")
+		}
+		var account user.User
+		if err := tx.Where("id = ? AND active = ?", current.UserID, true).First(&account).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+			return user.ErrInvalidCredentials
+		} else if err != nil {
+			return err
+		}
+		result := tx.Model(&user.AuthSession{}).
+			Where("id = ? AND revoked = ? AND expires_at > ?", current.ID, false, now).
+			Update("revoked", true)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return user.ErrSessionNotFound
+		}
+		return tx.Create(replacement).Error
+	})
 }
 
 func (r *GormAuthSessionRepository) RevokeByTokenHash(ctx context.Context, tokenHash string) error {

@@ -38,6 +38,11 @@ var seedPermissionNames = []string{
 	"products.create",
 	"products.update",
 	"products.deactivate",
+	"products.price.update",
+	"products.price.approve",
+	"keepers.performance.read",
+	"keepers.transfer",
+	"reports.read",
 	"inventory.read",
 	"inventory.adjust",
 	"stock_movements.read",
@@ -65,6 +70,22 @@ var seedOwnerPermissionNames = map[string]struct{}{
 	"stores.deactivate":         {},
 	"stores.assign_role":        {},
 	"stores.manage_permissions": {},
+	"products.read":             {},
+	"products.create":           {},
+	"products.update":           {},
+	"products.deactivate":       {},
+	"products.price.update":     {},
+	"products.price.approve":    {},
+	"keepers.performance.read":  {},
+	"keepers.transfer":          {},
+	"reports.read":              {},
+	"inventory.read":            {},
+	"inventory.adjust":          {},
+	"stock_movements.read":      {},
+	"stock_movements.create":    {},
+	"sales.read":                {},
+	"sales.create":              {},
+	"sales.cancel":              {},
 }
 
 func SeedInitialData(ctx context.Context, db *gorm.DB, adminPassword string) error {
@@ -164,6 +185,8 @@ func permissionDisplayName(name string) string {
 		return "Assign roles to " + resource
 	case "manage_permissions":
 		return "Manage " + resource + " permissions"
+	case "approve":
+		return "Approve " + resource
 	default:
 		return strings.ToUpper(name[:1]) + strings.ReplaceAll(name[1:], ".", " ")
 	}

@@ -12,9 +12,9 @@ type ShopType string
 type LocationStatus string
 
 const (
-	ShopTypeShop        ShopType = "shop"
-	ShopTypeWholesaler  ShopType = "wholesaler"
-	ShopTypeSupermarket ShopType = "supermarket"
+	ShopTypeShop        ShopType = "Shop"
+	ShopTypeWholesaler  ShopType = "Wholesaler"
+	ShopTypeSupermarket ShopType = "Supermarket"
 
 	LocationStatusActive   LocationStatus = "active"
 	LocationStatusInactive LocationStatus = "inactive"

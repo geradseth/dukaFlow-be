@@ -29,14 +29,18 @@ type logoutRequest struct {
 	RefreshToken string `json:"refreshToken"`
 }
 
+type refreshRequest struct {
+	RefreshToken string `json:"refreshToken"`
+}
+
 type changePasswordRequest struct {
 	CurrentPassword string `json:"currentPassword"`
 	NewPassword     string `json:"newPassword"`
 }
 
 type authResponse struct {
-	Principal   *user.User      `json:"principal"`
-	Tokens *user.TokenPair `json:"tokens"`
+	Principal *user.User      `json:"principal"`
+	Tokens    *user.TokenPair `json:"tokens"`
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
@@ -119,6 +123,24 @@ func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusAccepted, map[string]bool{"success": true})
+}
+
+func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
+	var req refreshRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.RefreshToken) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "refreshToken is required"})
+		return
+	}
+	account, tokens, err := h.authService.Refresh(r.Context(), req.RefreshToken)
+	if err != nil {
+		if errors.Is(err, user.ErrSessionNotFound) || errors.Is(err, user.ErrInvalidCredentials) {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or expired refresh token"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to refresh session"})
+		return
+	}
+	writeJSON(w, http.StatusOK, authResponse{Principal: account, Tokens: tokens})
 }
 
 func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {

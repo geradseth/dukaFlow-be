@@ -63,7 +63,7 @@ func LoadAppConfig(drv string) *AppConfig {
 		},
 		JWTSecret:          getEnv("JWT_SECRET", "gufTz+wMJfVsH6eAhTN+uV8/NfSJdz2SULPCP+7XtmI="),
 		JWTExpiry:          getEnvAsInt(getEnv("JWT_EXPIRY", "24"), 24), // default to 24 hours
-		CORSAllowedOrigins: splitCSV(getEnv("CORS_ALLOWED_ORIGINS", "http://207.0.0.1:4300, http://localhost:4300, http://0.0.0.0:4300,")),
+		CORSAllowedOrigins: splitCSV(getEnv("CORS_ALLOWED_ORIGINS", "http://207.0.0.1:4300,http://localhost:4300,http://0.0.0.0:4300")),
 		AdminSeedPassword:  getEnv("ADMIN_SEED_PASSWORD", "Mwandwanga@1234"),
 		RedisHost:          getEnv("REDIS_HOST", "localhost"),
 		RedisPort:          getEnvAsInt("REDIS_PORT", 6379),

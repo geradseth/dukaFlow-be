@@ -3,6 +3,7 @@ package management
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -95,6 +96,7 @@ func (s *Service) isAdmin(actor user.User) bool {
 func (s *Service) CanManage(ctx context.Context, actorID uuid.UUID, permissionName string) (bool, error) {
 	var actor user.User
 	err := s.db.WithContext(ctx).Where("id = ? AND active = ?", actorID, true).First(&actor).Error
+
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, nil
 	}
@@ -356,6 +358,7 @@ func (s *Service) CreateShop(ctx context.Context, actorID uuid.UUID, input Creat
 		return nil, err
 	}
 	input.Name = strings.TrimSpace(input.Name)
+	fmt.Println(input.Type)
 	if input.Name == "" || !validShopType(input.Type) {
 		return nil, ErrInvalid
 	}
@@ -751,7 +754,7 @@ func (s *Service) AssignShopRole(ctx context.Context, actorID, shopID, targetID 
 	if err != nil {
 		return err
 	}
-	if !IsAssignableRole(role) {
+	if !validLocationRole(ShopLocation, role) {
 		return ErrInvalid
 	}
 	if err := s.ownedUser(ctx, ownerID, targetID); err != nil {
@@ -771,14 +774,27 @@ func (s *Service) AssignShopRole(ctx context.Context, actorID, shopID, targetID 
 		return err
 	}
 	now := time.Now().UTC()
-	assignment := ShopRoleAssignment{
-		ID: uuid.New(), ShopID: shopID, UserID: targetID, Role: role,
-		AssignedBy: actorID, AssignedAt: now,
-	}
-	return s.db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "shop_id"}, {Name: "user_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"role", "assigned_by", "assigned_at"}),
-	}).Create(&assignment).Error
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var target user.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND owner_id = ? AND active = ?", targetID, shop.OwnerID, true).First(&target).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if err := lockOwnedLocation(tx, shop.OwnerID, ShopLocation, shopID); err != nil {
+			return err
+		}
+		assignment := ShopRoleAssignment{
+			ID: uuid.New(), ShopID: shopID, UserID: targetID, Role: role,
+			AssignedBy: actorID, AssignedAt: now,
+		}
+		return tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "shop_id"}, {Name: "user_id"}},
+			DoUpdates: clause.AssignmentColumns([]string{"role", "assigned_by", "assigned_at"}),
+		}).Create(&assignment).Error
+	})
 }
 
 func (s *Service) AssignStoreRole(ctx context.Context, actorID, storeID, targetID uuid.UUID, role user.UserRole) error {
@@ -786,7 +802,7 @@ func (s *Service) AssignStoreRole(ctx context.Context, actorID, storeID, targetI
 	if err != nil {
 		return err
 	}
-	if !IsAssignableRole(role) {
+	if !validLocationRole(StoreLocation, role) {
 		return ErrInvalid
 	}
 	if err := s.ownedUser(ctx, ownerID, targetID); err != nil {
@@ -806,14 +822,27 @@ func (s *Service) AssignStoreRole(ctx context.Context, actorID, storeID, targetI
 		return err
 	}
 	now := time.Now().UTC()
-	assignment := StoreRoleAssignment{
-		ID: uuid.New(), StoreID: storeID, UserID: targetID, Role: role,
-		AssignedBy: actorID, AssignedAt: now,
-	}
-	return s.db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "store_id"}, {Name: "user_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"role", "assigned_by", "assigned_at"}),
-	}).Create(&assignment).Error
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var target user.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND owner_id = ? AND active = ?", targetID, store.OwnerID, true).First(&target).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if err := lockOwnedLocation(tx, store.OwnerID, StoreLocation, storeID); err != nil {
+			return err
+		}
+		assignment := StoreRoleAssignment{
+			ID: uuid.New(), StoreID: storeID, UserID: targetID, Role: role,
+			AssignedBy: actorID, AssignedAt: now,
+		}
+		return tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "store_id"}, {Name: "user_id"}},
+			DoUpdates: clause.AssignmentColumns([]string{"role", "assigned_by", "assigned_at"}),
+		}).Create(&assignment).Error
+	})
 }
 
 func (s *Service) ShopAssignments(ctx context.Context, actorID, shopID uuid.UUID) ([]ShopRoleAssignment, error) {
@@ -902,7 +931,7 @@ func (s *Service) SetShopPermissions(ctx context.Context, actorID, shopID uuid.U
 	if err != nil {
 		return err
 	}
-	if !IsAssignableRole(role) {
+	if !validLocationRole(ShopLocation, role) {
 		return ErrInvalid
 	}
 	input, err = s.normalizeCatalogPermissions(ctx, input)
@@ -941,7 +970,7 @@ func (s *Service) SetStorePermissions(ctx context.Context, actorID, storeID uuid
 	if err != nil {
 		return err
 	}
-	if !IsAssignableRole(role) {
+	if !validLocationRole(StoreLocation, role) {
 		return ErrInvalid
 	}
 	input, err = s.normalizeCatalogPermissions(ctx, input)
@@ -980,7 +1009,7 @@ func (s *Service) ShopPermissions(ctx context.Context, actorID, shopID uuid.UUID
 	if err != nil {
 		return nil, err
 	}
-	if !IsAssignableRole(role) {
+	if !validLocationRole(ShopLocation, role) {
 		return nil, ErrInvalid
 	}
 	query, err := s.ownerScopedQuery(ctx, s.db.WithContext(ctx), ownerID)
@@ -1002,7 +1031,7 @@ func (s *Service) StorePermissions(ctx context.Context, actorID, storeID uuid.UU
 	if err != nil {
 		return nil, err
 	}
-	if !IsAssignableRole(role) {
+	if !validLocationRole(StoreLocation, role) {
 		return nil, ErrInvalid
 	}
 	query, err := s.ownerScopedQuery(ctx, s.db.WithContext(ctx), ownerID)
@@ -1166,14 +1195,35 @@ func (s *Service) RemoveShopRole(ctx context.Context, actorID, shopID, targetID 
 	if err := s.userBelongsToTenant(ctx, shop.OwnerID, targetID); err != nil {
 		return err
 	}
-	result := s.db.WithContext(ctx).Where("shop_id = ? AND user_id = ?", shopID, targetID).Delete(&ShopRoleAssignment{})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var target user.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND owner_id = ? AND active = ?", targetID, shop.OwnerID, true).First(&target).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNotFound
+			}
+			return err
+		}
+		result := tx.Where("shop_id = ? AND user_id = ?", shopID, targetID).Delete(&ShopRoleAssignment{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		now := time.Now().UTC()
+		if err := tx.Where("owner_id = ? AND user_id = ? AND location_type = ? AND location_id = ?",
+			shop.OwnerID, targetID, ShopLocation, shopID).Delete(&ProductPricePermission{}).Error; err != nil {
+			return err
+		}
+		return tx.Model(&PriceChangeRequest{}).
+			Where("owner_id = ? AND requested_by = ? AND location_type = ? AND location_id = ? AND status = ?",
+				shop.OwnerID, targetID, ShopLocation, shopID, PriceRequestPending).
+			Updates(map[string]any{
+				"status": PriceRequestRejected, "reviewed_by": actorID, "reviewed_at": now,
+				"review_note": "staff assignment removed",
+			}).Error
+	})
 }
 
 func (s *Service) RemoveStoreRole(ctx context.Context, actorID, storeID, targetID uuid.UUID) error {
@@ -1197,12 +1247,33 @@ func (s *Service) RemoveStoreRole(ctx context.Context, actorID, storeID, targetI
 	if err := s.userBelongsToTenant(ctx, store.OwnerID, targetID); err != nil {
 		return err
 	}
-	result := s.db.WithContext(ctx).Where("store_id = ? AND user_id = ?", storeID, targetID).Delete(&StoreRoleAssignment{})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var target user.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND owner_id = ? AND active = ?", targetID, store.OwnerID, true).First(&target).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNotFound
+			}
+			return err
+		}
+		result := tx.Where("store_id = ? AND user_id = ?", storeID, targetID).Delete(&StoreRoleAssignment{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		now := time.Now().UTC()
+		if err := tx.Where("owner_id = ? AND user_id = ? AND location_type = ? AND location_id = ?",
+			store.OwnerID, targetID, StoreLocation, storeID).Delete(&ProductPricePermission{}).Error; err != nil {
+			return err
+		}
+		return tx.Model(&PriceChangeRequest{}).
+			Where("owner_id = ? AND requested_by = ? AND location_type = ? AND location_id = ? AND status = ?",
+				store.OwnerID, targetID, StoreLocation, storeID, PriceRequestPending).
+			Updates(map[string]any{
+				"status": PriceRequestRejected, "reviewed_by": actorID, "reviewed_at": now,
+				"review_note": "staff assignment removed",
+			}).Error
+	})
 }
